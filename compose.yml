@@ -1,0 +1,13 @@
+version: "3.8"
+
+services:
+  strfry:
+    image: strfry-custom
+    container_name: strfry-custom
+    ports:
+      - 7777:7777
+    volumes:
+      - ./strfry-db:/app/strfry-db
+      - ./strfry.conf:/etc/strfry.conf
+    restart: always
+    stop_grace_period: 2m
