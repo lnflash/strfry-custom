@@ -1,10 +1,10 @@
 #!/usr/bin/env node
 
-const axios = require("axios");
-const nostrTools = require("nostr-tools");
-const readline = require("readline");
+import axios from "axios";
+import * as nostrTools from "nostr-tools";
+import readline from "readline";
 
-const GRAPHQL_URL = "https://api.flashapp.me/graphql"; // your endpoint
+const GRAPHQL_URL = "https://api.flashapp.me/graphql";
 
 const rl = readline.createInterface({
   input: process.stdin,
@@ -12,9 +12,6 @@ const rl = readline.createInterface({
   terminal: false,
 });
 
-/**
- * Check if a hex pubkey is whitelisted via GraphQL
- */
 const checkWhitelist = async (hexPubkey) => {
   try {
     const npub = nostrTools.nip19.npubEncode(hexPubkey);
@@ -42,7 +39,7 @@ const checkWhitelist = async (hexPubkey) => {
     return Boolean(response?.data?.data?.isFlashNpub?.isFlashNpub);
   } catch (err) {
     console.error("Whitelist check failed:", err.message);
-    return false; // fail-closed
+    return false;
   }
 };
 
@@ -50,34 +47,20 @@ rl.on("line", async (line) => {
   let req;
   const res = {};
 
-  // Parse input
   try {
     req = JSON.parse(line);
-  } catch (err) {
-    console.error("Invalid JSON:", err.message);
-    console.log(
-      JSON.stringify({
-        action: "reject",
-        msg: "invalid JSON",
-      }),
-    );
+  } catch {
+    console.log(JSON.stringify({ action: "reject", msg: "invalid JSON" }));
     return;
   }
 
-  if (!req.event || !req.event.id) {
-    console.error("Missing event or event.id");
-    console.log(
-      JSON.stringify({
-        action: "reject",
-        msg: "missing event id",
-      }),
-    );
+  if (!req.event?.id) {
+    console.log(JSON.stringify({ action: "reject", msg: "missing event id" }));
     return;
   }
 
   res.id = req.event.id;
 
-  // Only handle new events
   if (req.type !== "new") {
     res.action = "reject";
     res.msg = "unexpected request type";
@@ -87,21 +70,14 @@ rl.on("line", async (line) => {
 
   const { kind, pubkey, tags = [] } = req.event;
 
-  console.error(
-    "Processing event:",
-    JSON.stringify({ id: res.id, kind, pubkey }),
-  );
+  console.error("Processing event:", { id: res.id, kind, pubkey });
 
-  // kind 0: metadata → author must be whitelisted
-  if (kind === 0) {
+  // kind 0 & 1 → author must be whitelisted
+  if (kind === 0 || kind === 1) {
     if (!pubkey) {
       res.action = "reject";
-      res.msg = "missing event pubkey";
-      console.log(JSON.stringify(res));
-      return;
-    }
-
-    if (await checkWhitelist(pubkey)) {
+      res.msg = "missing pubkey";
+    } else if (await checkWhitelist(pubkey)) {
       res.action = "accept";
     } else {
       res.action = "reject";
@@ -112,39 +88,19 @@ rl.on("line", async (line) => {
     return;
   }
 
-  // kind 1: notes → author must be whitelisted
-  if (kind === 1) {
-    if (!pubkey) {
-      res.action = "reject";
-      res.msg = "missing event pubkey";
-      console.log(JSON.stringify(res));
-      return;
-    }
-
-    if (await checkWhitelist(pubkey)) {
-      res.action = "accept";
-    } else {
-      res.action = "reject";
-      res.msg = "blocked: author not on whitelist";
-    }
-
-    console.log(JSON.stringify(res));
-    return;
-  }
-
-  // kind 1059: gift-wrap DMs → any p-tag must be whitelisted
+  // kind 1059 → any p-tag must be whitelisted
   if (kind === 1059) {
     const pTags = tags.filter((t) => t[0] === "p" && t[1]).map((t) => t[1]);
 
-    if (pTags.length === 0) {
+    if (!pTags.length) {
       res.action = "reject";
-      res.msg = "missing p tag for kind 1059";
+      res.msg = "missing p tag";
       console.log(JSON.stringify(res));
       return;
     }
 
-    for (const hexPubkey of pTags) {
-      if (await checkWhitelist(hexPubkey)) {
+    for (const hex of pTags) {
+      if (await checkWhitelist(hex)) {
         res.action = "accept";
         console.log(JSON.stringify(res));
         return;
@@ -157,8 +113,7 @@ rl.on("line", async (line) => {
     return;
   }
 
-  // everything else
   res.action = "reject";
-  res.msg = `blocked: unsupported kind ${kind}`;
+  res.msg = `unsupported kind ${kind}`;
   console.log(JSON.stringify(res));
 });
