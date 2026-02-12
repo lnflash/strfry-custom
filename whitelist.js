@@ -2,18 +2,23 @@
 
 const axios = require("axios");
 const nostrTools = require("nostr-tools");
+const readline = require("readline");
 
-const GRAPHQL_URL = "https://api.flashapp.me/graphql"; // Replace with your actual GraphQL endpoint
+const GRAPHQL_URL = "https://api.flashapp.me/graphql"; // your endpoint
 
-const rl = require("readline").createInterface({
+const rl = readline.createInterface({
   input: process.stdin,
   output: process.stdout,
   terminal: false,
 });
 
+/**
+ * Check if a hex pubkey is whitelisted via GraphQL
+ */
 const checkWhitelist = async (hexPubkey) => {
   try {
-    let npub = nostrTools.nip19.npubEncode(hexPubkey);
+    const npub = nostrTools.nip19.npubEncode(hexPubkey);
+
     const query = `
       query Query($input: IsFlashNpubInput!) {
         isFlashNpub(input: $input) {
@@ -23,101 +28,137 @@ const checkWhitelist = async (hexPubkey) => {
     `;
 
     const variables = {
-      input: { npub: npub },
+      input: { npub },
     };
 
-    console.error(
-      "Making API request with variables:",
-      JSON.stringify(variables)
-    ); // Log request to stderr
+    console.error("Checking whitelist:", JSON.stringify(variables));
 
-    try {
-      const response = await axios.post(
-        GRAPHQL_URL,
-        {
-          query,
-          variables,
-        },
-        {
-          headers: { "Content-Type": "application/json" },
-        }
-      );
-      console.error("API response:", response.data); // Log response to stderr
-      return response.data.data.isFlashNpub.isFlashNpub;
-    } catch (error) {
-      console.error("Error fetching whitelist status:", error.message);
-      console.error("Request variables were:", JSON.stringify(variables));
-      return false;
-    }
-  } catch (error) {
-    console.error("Error encoding pubkey:", error.message);
-    return false;
+    const response = await axios.post(
+      GRAPHQL_URL,
+      { query, variables },
+      { headers: { "Content-Type": "application/json" } },
+    );
+
+    return Boolean(response?.data?.data?.isFlashNpub?.isFlashNpub);
+  } catch (err) {
+    console.error("Whitelist check failed:", err.message);
+    return false; // fail-closed
   }
 };
 
 rl.on("line", async (line) => {
   let req;
-  let res = {};
+  const res = {};
 
-  // Parse the input line
+  // Parse input
   try {
     req = JSON.parse(line);
-  } catch (error) {
-    console.error("Invalid JSON format:", error.message);
+  } catch (err) {
+    console.error("Invalid JSON:", err.message);
     console.log(
       JSON.stringify({
         action: "reject",
-        msg: "invalid JSON format",
-      })
+        msg: "invalid JSON",
+      }),
     );
     return;
   }
 
-  // Check if the request has an event ID
   if (!req.event || !req.event.id) {
-    console.error("Missing event ID");
+    console.error("Missing event or event.id");
     console.log(
       JSON.stringify({
         action: "reject",
-        msg: "missing event ID",
-      })
+        msg: "missing event id",
+      }),
     );
     return;
   }
 
-  // Set the event ID for the response
   res.id = req.event.id;
 
-  // Check request type
+  // Only handle new events
   if (req.type !== "new") {
-    console.error("Unexpected request type:", req.type);
     res.action = "reject";
     res.msg = "unexpected request type";
     console.log(JSON.stringify(res));
     return;
   }
 
-  // Check for p tag
-  const hexPubkey = req.event.tags.filter((t) => t[0] === "p")[0]?.[1];
-  console.error("Hex pubkey is", hexPubkey, "Request event is", req.event);
+  const { kind, pubkey, tags = [] } = req.event;
 
-  if (!hexPubkey) {
-    console.error("No referenced pubkey");
-    res.action = "reject";
-    res.msg = "no referenced pubkey (p tag)";
+  console.error(
+    "Processing event:",
+    JSON.stringify({ id: res.id, kind, pubkey }),
+  );
+
+  // kind 0: metadata → author must be whitelisted
+  if (kind === 0) {
+    if (!pubkey) {
+      res.action = "reject";
+      res.msg = "missing event pubkey";
+      console.log(JSON.stringify(res));
+      return;
+    }
+
+    if (await checkWhitelist(pubkey)) {
+      res.action = "accept";
+    } else {
+      res.action = "reject";
+      res.msg = "blocked: author not on whitelist";
+    }
+
     console.log(JSON.stringify(res));
     return;
   }
 
-  // Check if the pubkey is on the whitelist via GraphQL query
-  const isWhitelisted = await checkWhitelist(hexPubkey);
+  // kind 1: notes → author must be whitelisted
+  if (kind === 1) {
+    if (!pubkey) {
+      res.action = "reject";
+      res.msg = "missing event pubkey";
+      console.log(JSON.stringify(res));
+      return;
+    }
 
-  if (isWhitelisted) {
-    res.action = "accept";
-  } else {
-    res.action = "reject";
-    res.msg = "blocked: not on white-list";
+    if (await checkWhitelist(pubkey)) {
+      res.action = "accept";
+    } else {
+      res.action = "reject";
+      res.msg = "blocked: author not on whitelist";
+    }
+
+    console.log(JSON.stringify(res));
+    return;
   }
 
+  // kind 1059: gift-wrap DMs → any p-tag must be whitelisted
+  if (kind === 1059) {
+    const pTags = tags.filter((t) => t[0] === "p" && t[1]).map((t) => t[1]);
+
+    if (pTags.length === 0) {
+      res.action = "reject";
+      res.msg = "missing p tag for kind 1059";
+      console.log(JSON.stringify(res));
+      return;
+    }
+
+    for (const hexPubkey of pTags) {
+      if (await checkWhitelist(hexPubkey)) {
+        res.action = "accept";
+        console.log(JSON.stringify(res));
+        return;
+      }
+    }
+
+    res.action = "reject";
+    res.msg = "blocked: no recipient on whitelist";
+    console.log(JSON.stringify(res));
+    return;
+  }
+
+  // everything else
+  res.action = "reject";
+  res.msg = `blocked: unsupported kind ${kind}`;
   console.log(JSON.stringify(res));
 });
