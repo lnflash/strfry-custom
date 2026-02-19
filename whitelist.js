@@ -72,8 +72,8 @@ rl.on("line", async (line) => {
 
   console.error("Processing event:", { id: res.id, kind, pubkey });
 
-  // kind 0 & 1 → author must be whitelisted
-  if (kind === 0 || kind === 1) {
+  // kind 0, 1 & 3 → author must be whitelisted
+  if (kind === 0 || kind === 1 || kind === 3) {
     if (!pubkey) {
       res.action = "reject";
       res.msg = "missing pubkey";
