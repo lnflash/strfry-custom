@@ -6,6 +6,11 @@ services:
     container_name: strfry-custom
     ports:
       - 7777:7777
+    environment:
+      # Read from your shell or a .env file next to this compose file.
+      # If unset, the relay simply skips sending notifications.
+      - RELAY_NOTIFY_URL=${RELAY_NOTIFY_URL}
+      - RELAY_WEBHOOK_SECRET=${RELAY_WEBHOOK_SECRET}
     volumes:
       - ./strfry-db:/app/strfry-db
       - ./strfry.conf:/etc/strfry.conf

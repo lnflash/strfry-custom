@@ -6,6 +6,36 @@ import readline from "readline";
 
 const GRAPHQL_URL = "https://api.flashapp.me/graphql";
 
+// Flash backend webhook that delivers a push notification for a gift wrap.
+// Both must be set for notifications to be sent; otherwise they are skipped.
+const RELAY_NOTIFY_URL = process.env.RELAY_NOTIFY_URL;
+const RELAY_WEBHOOK_SECRET = process.env.RELAY_WEBHOOK_SECRET;
+
+// Fire-and-forget: notify the recipient of an accepted gift wrap (kind 1059).
+// The gift wrap content is encrypted, so we forward the whole event for the
+// client to decrypt; we never block event acceptance on this call.
+const notifyRecipient = async (hexPubkey, event) => {
+  if (!RELAY_NOTIFY_URL || !RELAY_WEBHOOK_SECRET) return;
+
+  try {
+    const npub = nostrTools.nip19.npubEncode(hexPubkey);
+
+    await axios.post(
+      RELAY_NOTIFY_URL,
+      { npub, title: "New Message", giftwrap: event },
+      {
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${RELAY_WEBHOOK_SECRET}`,
+        },
+        timeout: 5000,
+      },
+    );
+  } catch (err) {
+    console.error("Notification dispatch failed:", err.message);
+  }
+};
+
 const rl = readline.createInterface({
   input: process.stdin,
   output: process.stdout,
@@ -103,6 +133,9 @@ rl.on("line", async (line) => {
       if (await checkWhitelist(hex)) {
         res.action = "accept";
         console.log(JSON.stringify(res));
+        // Notify the first whitelisted recipient (fire-and-forget; the response
+        // is already emitted so this never delays acceptance).
+        notifyRecipient(hex, req.event);
         return;
       }
     }
